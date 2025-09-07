@@ -23,6 +23,8 @@
 # misc
 .DS_Store
 *.pem
+/public/RuneCloths
+/public/Runes
 
 # debug
 npm-debug.log*
