@@ -42,7 +42,7 @@ export default function Page() {
           <h1 className="text-2xl sm:text-3xl font-semibold" style={{ color: "var(--brand-navy)" }}>
             Rune Cast
           </h1>
-          <p className="mt-1 text-[var(--ink-70)]">Choose timeframe & deck colour, then cast your runes.</p>
+          <p className="mt-1 text-[var(--ink-70)]">Choose timeframe & rune set colour, then cast your runes.</p>
         </header>
 
         <section className="card p-4 sm:p-6">

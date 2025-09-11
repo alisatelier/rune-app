@@ -9,12 +9,13 @@ houseCount: 12,
 
 //Converts pixel position (x,y) to polar coordinates (r, deg) relative to wheel center (cx,cy)
 export function toPolar(x: number, y: number, cx: number, cy: number) {
-const dx = x - cx, dy = y - cy;
-const r = Math.hypot(dx, dy); //distance from center in pixels
-const theta = Math.atan2(dy, dx); // radians, 0° on +x, CCW positive
-const deg = (theta * 180) / Math.PI; // [-180, 180]
-const deg0 = (deg + 360) % 360; // [0, 360)
-return { r, deg: deg0 };
+  const dx = x - cx, dy = y - cy;
+  const r = Math.hypot(dx, dy);
+  // Flip Y so angles increase CCW instead of CW in screen coords
+  const theta = Math.atan2(-dy, dx);
+  const deg0 = (theta * 180) / Math.PI;     // [-180, 180]
+  const deg = (deg0 + 360) % 360;           // [0, 360)
+  return { r, deg };
 }
 
 // Shift so 0° aligns with WHEEL.startDeg, then CCW segmentation by 30°

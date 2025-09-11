@@ -19,8 +19,8 @@ import { dateFromRatio, formatDateHuman } from "../../lib/date";
 
 import { makeRuneVisual, RuneVisual } from "./pixi/runeVisual";
 
-// ===== SIZE KNOB =====
-const RUNE_SIZE_RATIO = 0.05; // 5% of min(canvas width,height)
+// =====  KNOB =====
+const RUNE_SIZE_RATIO = 0.035; // 5% of min(canvas width,height)
 
 // Physics tuning
 const FRICTION_AIR = 0.025;
@@ -358,14 +358,12 @@ export default function RuneCanvas({
           body.meta.visual.setScale(body.meta.clicked ? 1.6 : 1);
 
           if (body.meta.clicked) {
-            const pol = toPolar(
-              body.position.x,
-              body.position.y,
-              center.x,
-              center.y
-            );
+            // Read date from the visual center, not the body position
+            const { x: cx, y: cy } = getDisplayCenter(body.meta.visual.view);
+            const pol = toPolar(cx, cy, center.x, center.y);
             const ratio = clamp(pol.r / baseRadius(), 0, WHEEL.outerBoundRatio);
             const { index } = houseFromAngle(pol.deg);
+
             const house = HOUSES[index];
             const date = dateFromRatio(ratio, months);
             setInfo({
@@ -420,9 +418,11 @@ export default function RuneCanvas({
       keepInside();
       syncSprites();
       if (!finalized) {
+        // Consider angular motion too
         const moving = bodiesRef.current.some(
-          (b) => Math.hypot(b.velocity.x, b.velocity.y) > SETTLE_SPEED
+          (b) => b.speed > SETTLE_SPEED || Math.abs(b.angularSpeed) > 0.02
         );
+
         calmFrames = moving ? 0 : calmFrames + 1;
         if (calmFrames > SETTLE_FRAMES) {
           finalized = true;
@@ -432,6 +432,12 @@ export default function RuneCanvas({
     };
     Matter.Events.on(engine, "afterUpdate", afterUpdate);
     afterUpdateHandlerRef.current = afterUpdate;
+
+    // Sprite bounds helper for visual centering of position.
+    function getDisplayCenter(obj: PIXI.Container) {
+      const b = obj.getBounds();
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    }
 
     // one-pass separation for ~10% overlap allowance
     function resolveOverlap(
@@ -496,19 +502,22 @@ export default function RuneCanvas({
 
       const rows: Array<Record<string, any>> = [];
       for (const b of bodiesRef.current) {
-        const pol = toPolar(b.position.x, b.position.y, center.x, center.y);
+        // Compute date from the sprite's center
+        const { x: cx, y: cy } = getDisplayCenter(b.meta.visual.view);
+        const pol = toPolar(cx, cy, center.x, center.y);
         const ratio = clamp(pol.r / br, 0, WHEEL.outerBoundRatio);
         const { index } = houseFromAngle(pol.deg);
         const house = HOUSES[index];
         const date = dateFromRatio(ratio, months);
+
         rows.push({
           seed,
           runeID: b.meta.id,
           FaceUp: b.meta.faceUp,
           house,
           date: formatDateHuman(date),
-          x: Math.round(b.position.x),
-          y: Math.round(b.position.y),
+          x: Math.round(cx),
+          y: Math.round(cy),
           distanceFromCenter: Number(ratio.toFixed(4)),
           angle: Number(pol.deg.toFixed(2)),
         });
