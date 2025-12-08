@@ -18,23 +18,22 @@ import { WHEEL, toPolar, houseFromAngle, clamp } from "../../lib/geometry";
 import { dateFromRatio, formatDateHuman } from "../../lib/date";
 
 import { makeRuneVisual, RuneVisual } from "./pixi/runeVisual";
+import { rowsToFaceUpLogs } from "./pixi/runeLogs";
+import { createCalibrator } from "./pixi/calibration";
 
 // =====  KNOB =====
 const RUNE_SIZE_RATIO = 0.035; // 5% of min(canvas width,height)
 
-// --- Radius calibration (raw→ideal). Set these to your measured CSV values.
-const CAL_MODE: "scale" | "piecewise" = "piecewise";
-const CAL_R25 = 0.33; // put YOUR measured raw for the 0.25 ring
-const CAL_R50 = 0.6; // put YOUR measured raw for the 0.50 ring
-const CAL_R75 = 0.82; // put YOUR measured raw for the 0.75 ring
-const CAL_R100 = 1.6; // measured raw at the actual usable edge (not a guess)
-
-function lerp(a: number, b: number, t: number) {
-  return a + (b - a) * t;
-}
-function invlerp(a: number, b: number, v: number) {
-  return b === a ? 0 : (v - a) / (b - a);
-}
+// --- Radius calibration config (raw→ideal) ---
+const CAL = createCalibrator({
+  mode: "piecewise",
+  anchors: {
+    r25: 0.33,
+    r50: 0.6,
+    r75: 0.82,
+    r100: 1.6,
+  },
+});
 
 // Physics tuning
 const FRICTION_AIR = 0.025;
@@ -64,44 +63,23 @@ type RuneBody = Matter.Body & {
   };
 };
 
-// Map a raw distance ratio (pol.r / baseRadius) to a calibrated one.
-// Anchors: (0→0), (CAL_R25→0.25), (CAL_R50→0.50), (CAL_R75→0.75).
-// Beyond CAL_R75, smoothly map up to 1.0 at WHEEL.outerBoundRatio.
-function calibrateRatio(raw: number) {
-  if (CAL_MODE === "scale") {
-    const k = WHEEL.headerRatio / CAL_R75;
-    return clamp(raw * k, 0, 1);
-  }
-
-  const p0x = 0,
-    p0y = 0;
-  const p1x = CAL_R25,
-    p1y = 0.25;
-  const p2x = CAL_R50,
-    p2y = 0.5;
-  const p3x = CAL_R75,
-    p3y = WHEEL.headerRatio; // usually 0.75
-  const p4x = CAL_R100,
-    p4y = 1.0;
-
-  if (raw <= p1x) return lerp(p0y, p1y, clamp(invlerp(p0x, p1x, raw), 0, 1));
-  if (raw <= p2x) return lerp(p1y, p2y, clamp(invlerp(p1x, p2x, raw), 0, 1));
-  if (raw <= p3x) return lerp(p2y, p3y, clamp(invlerp(p2x, p3x, raw), 0, 1));
-  return lerp(p3y, p4y, clamp(invlerp(p3x, p4x, Math.min(raw, p4x)), 0, 1));
-}
 
 export default function RuneCanvas({
   colorway,
   months,
-  castId, // increments when user clicks "Cast Runes"
+  castId,
   seed,
   className,
+  onFaceUpLogs, // <-- NEW
 }: {
   colorway: Colorway;
   months: 3 | 6 | 12;
   castId: number;
   seed: number;
   className?: string;
+  onFaceUpLogs?: (
+    items: Array<{ id: RuneId; name: string; house: string; date: string }>
+  ) => void; // <-- NEW
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
 
@@ -118,7 +96,6 @@ export default function RuneCanvas({
   const [csvHref, setCsvHref] = useState<string>("");
   const [info, setInfo] = useState<InfoCard | null>(null);
   const revokeCsvRef = useRef<(() => void) | null>(null);
-
 
   // xorshift32 (deterministic RNG)
   function makeRng(s: number) {
@@ -181,7 +158,6 @@ export default function RuneCanvas({
           cloth.position.set(w / 2, h / 2);
           cloth.width = s;
           cloth.height = s;
-
         };
         app.renderer.on("resize", onResize);
         onResize();
@@ -233,7 +209,6 @@ export default function RuneCanvas({
         const onResize = (appRef.current as any).__onResize;
         if (onResize) appRef.current.renderer.off("resize", onResize);
       }
-
 
       // Destroy Pixi app and remove any canvases from the host
       if (appRef.current) {
@@ -302,6 +277,8 @@ export default function RuneCanvas({
       bodiesRef.current = [];
     }
 
+    onFaceUpLogs?.([]);
+
     setInfo(null);
     if (revokeCsvRef.current) {
       revokeCsvRef.current();
@@ -321,7 +298,6 @@ export default function RuneCanvas({
     const baseRadius = () =>
       Math.min(app.renderer.width, app.renderer.height) * 0.48;
     const outerRadius = () => baseRadius() * WHEEL.outerBoundRatio;
-
 
     // Size calc
     const minSide = Math.min(app.renderer.width, app.renderer.height);
@@ -410,7 +386,7 @@ export default function RuneCanvas({
               0,
               WHEEL.outerBoundRatio
             );
-            const ratio = calibrateRatio(rawRatio);
+            const ratio = CAL.calibrate(rawRatio);
 
             const { index } = houseFromAngle(pol.deg);
 
@@ -540,9 +516,8 @@ export default function RuneCanvas({
       const br = baseRadius();
       const minSide = Math.min(app.renderer.width, app.renderer.height);
       const hexR = minSide * RUNE_SIZE_RATIO;
-      const allow = hexR * 2 * 0.9; // ~10% overlap allowed
+      const allow = hexR * 2 * 0.9;
 
-      // run once before rows
       resolveOverlap(
         bodiesRef.current,
         allow,
@@ -550,13 +525,24 @@ export default function RuneCanvas({
         outerRadius()
       );
 
-      const rows: Array<Record<string, any>> = [];
+      const rows: Array<{
+        seed: number;
+        runeID: RuneId;
+        FaceUp: boolean;
+        house: string;
+        date: string;
+        x: number;
+        y: number;
+        distanceFromCenterRaw: number;
+        distanceFromCenter: number;
+        angle: number;
+      }> = [];
+
       for (const b of bodiesRef.current) {
-        // Compute date from the sprite's center
         const { x: cx, y: cy } = getDisplayCenter(b.meta.visual.view);
         const pol = toPolar(cx, cy, center.x, center.y);
         const rawRatio = clamp(pol.r / br, 0, WHEEL.outerBoundRatio);
-        const ratio = calibrateRatio(rawRatio);
+        const ratio = CAL.calibrate(rawRatio);
 
         const { index } = houseFromAngle(pol.deg);
         const house = HOUSES[index];
@@ -570,12 +556,17 @@ export default function RuneCanvas({
           date: formatDateHuman(date),
           x: Math.round(cx),
           y: Math.round(cy),
-          distanceFromCenterRaw: Number(rawRatio.toFixed(4)), // optional: keep for calibration
-          distanceFromCenter: Number(ratio.toFixed(4)), // calibrated (used for dates)
+          distanceFromCenterRaw: Number(rawRatio.toFixed(4)),
+          distanceFromCenter: Number(ratio.toFixed(4)),
           angle: Number(pol.deg.toFixed(2)),
         });
       }
 
+      // 🔹 Build and emit the face-up logs here
+      const faceUpItems = rowsToFaceUpLogs(rows);
+      onFaceUpLogs?.(faceUpItems);
+
+      // CSV (unchanged)
       if (rows.length) {
         const csv = toCSV(rows);
         const blob = new Blob([csv], { type: "text/csv" });
@@ -605,9 +596,8 @@ export default function RuneCanvas({
       }
       bodiesRef.current = [];
       if (engine) Matter.Composite.clear(engine.world, false);
-
     };
-  }, [castId, colorway, months, seed]); // include all props that affect cast state (castId, colorway, months, seed)
+  }, [castId, colorway, months, seed, onFaceUpLogs]); // include all props that affect cast state (castId, colorway, months, seed)
 
   return (
     <div ref={hostRef} className={className}>
